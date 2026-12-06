@@ -1,6 +1,9 @@
 package task
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestTextAnalyzer(t *testing.T) {
 	tests := []struct {
@@ -16,7 +19,7 @@ func TestTextAnalyzer(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := TextAnalyzer{}.Process(tc.input)
+			got, err := TextAnalyzer{}.Process(context.Background(), tc.input)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

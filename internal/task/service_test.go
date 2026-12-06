@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -86,7 +87,7 @@ func TestProcessTask(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	done, err := s.ProcessTask(task.ID)
+	done, err := s.ProcessTask(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -105,11 +106,11 @@ func TestProcessTwice(t *testing.T) {
 	s := NewService(TextAnalyzer{})
 	task, _ := s.CreateTask("Hello Go world!")
 
-	if _, err := s.ProcessTask(task.ID); err != nil {
+	if _, err := s.ProcessTask(context.Background(), task.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	_, err := s.ProcessTask(task.ID)
+	_, err := s.ProcessTask(context.Background(), task.ID)
 	if !errors.Is(err, ErrInvalidTransition) {
 		t.Errorf("got %v, want ErrInvalidTransition", err)
 	}
@@ -125,7 +126,7 @@ func TestIndependentTasks(t *testing.T) {
 	t1, _ := s.CreateTask("one two")
 	t2, _ := s.CreateTask("alpha beta gamma")
 
-	if _, err := s.ProcessTask(t1.ID); err != nil {
+	if _, err := s.ProcessTask(context.Background(), t1.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -134,7 +135,7 @@ func TestIndependentTasks(t *testing.T) {
 		t.Errorf("task2 should be untouched, got state %v result %v", got2.State, got2.Result)
 	}
 
-	if _, err := s.ProcessTask(t2.ID); err != nil {
+	if _, err := s.ProcessTask(context.Background(), t2.ID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 

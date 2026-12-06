@@ -1,12 +1,18 @@
 package task
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Service struct {
+	baseCtx     context.Context
+	baseCancel  context.CancelFunc
+	taskTimeout time.Duration
+
 	mu      sync.RWMutex
 	tasks   map[int]*Task
 	nextID  int
@@ -18,10 +24,16 @@ type Service struct {
 }
 
 func NewService(process Processor) *Service {
+
+	ctx, cancel := context.WithCancel(context.Background())
+
 	return &Service{
-		tasks:   make(map[int]*Task),
-		nextID:  1,
-		process: process,
+		baseCtx:     ctx,
+		baseCancel:  cancel,
+		taskTimeout: 10 * time.Second,
+		tasks:       make(map[int]*Task),
+		nextID:      1,
+		process:     process,
 	}
 }
 
@@ -63,7 +75,7 @@ func (s *Service) get(id int) (*Task, error) {
 	return task, nil
 }
 
-func (s *Service) ProcessTask(id int) (*Task, error) {
+func (s *Service) ProcessTask(ctx context.Context, id int) (*Task, error) {
 
 	s.mu.Lock()
 	task, err := s.get(id)
@@ -80,7 +92,7 @@ func (s *Service) ProcessTask(id int) (*Task, error) {
 	input := task.Input
 	s.mu.Unlock()
 
-	result, procErr := s.safeProcess(input)
+	result, procErr := s.safeProcess(ctx, input)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,7 +112,9 @@ func (s *Service) ProcessTask(id int) (*Task, error) {
 
 }
 
-func (s *Service) Start(workers, queueSize int) {
+func (s *Service) Start(workers, queueSize int, taskTimeout time.Duration) {
+
+	s.taskTimeout = taskTimeout
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -122,7 +136,9 @@ func (s *Service) worker(queue <-chan int) {
 	defer s.wg.Done()
 
 	for id := range queue {
-		s.ProcessTask(id)
+		taskCtx, cancel := context.WithTimeout(s.baseCtx, s.taskTimeout)
+		s.ProcessTask(taskCtx, id)
+		cancel()
 	}
 
 }
@@ -161,7 +177,7 @@ func (s *Service) Submit(id int) error {
 
 // safeProcess runs the Processor and turns a panic into an ordinary error,
 // so one bad task can never kill a worker goroutine.
-func (s *Service) safeProcess(input string) (result *Result, err error) {
+func (s *Service) safeProcess(ctx context.Context, input string) (result *Result, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			result = nil
@@ -169,7 +185,7 @@ func (s *Service) safeProcess(input string) (result *Result, err error) {
 		}
 	}()
 
-	return s.process.Process(input)
+	return s.process.Process(ctx, input)
 }
 
 // Shutdown stops accepting new tasks, lets the workers finish everything

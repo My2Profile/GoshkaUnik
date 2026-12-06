@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -19,7 +20,7 @@ func newGate() gateProcessor {
 	return gateProcessor{started: make(chan struct{}, 16), release: make(chan struct{})}
 }
 
-func (g gateProcessor) Process(input string) (*Result, error) {
+func (g gateProcessor) Process(ctx context.Context, input string) (*Result, error) {
 	g.started <- struct{}{}
 	<-g.release
 	return &Result{Words: 1}, nil
@@ -28,11 +29,11 @@ func (g gateProcessor) Process(input string) (*Result, error) {
 // panicProcessor panics on the input "boom" and analyzes anything else normally.
 type panicProcessor struct{}
 
-func (panicProcessor) Process(input string) (*Result, error) {
+func (panicProcessor) Process(ctx context.Context, input string) (*Result, error) {
 	if input == "boom" {
 		panic("kaboom")
 	}
-	return TextAnalyzer{}.Process(input)
+	return TextAnalyzer{}.Process(ctx, input)
 }
 
 func waitStarted(t *testing.T, ch <-chan struct{}) {
@@ -68,7 +69,7 @@ func mustState(t *testing.T, s *Service, id int, want State) {
 func TestWorkersOverlap(t *testing.T) {
 	g := newGate()
 	s := NewService(g)
-	s.Start(2, 4)
+	s.Start(2, 4, 5*time.Second)
 
 	id1 := mustCreate(t, s, "one")
 	id2 := mustCreate(t, s, "two")
@@ -96,7 +97,7 @@ func TestWorkersOverlap(t *testing.T) {
 func TestQueueFull(t *testing.T) {
 	g := newGate()
 	s := NewService(g)
-	s.Start(1, 1)
+	s.Start(1, 1, 5*time.Second)
 
 	id1 := mustCreate(t, s, "a")
 	id2 := mustCreate(t, s, "b")
@@ -132,7 +133,7 @@ func TestSubmitBeforeStartAndAfterShutdown(t *testing.T) {
 		t.Errorf("before Start: got %v, want ErrNotStarted", err)
 	}
 
-	s.Start(2, 4)
+	s.Start(2, 4, 5*time.Second)
 	s.Shutdown()
 
 	if err := s.Submit(id); !errors.Is(err, ErrStopped) {
@@ -144,7 +145,7 @@ func TestSubmitBeforeStartAndAfterShutdown(t *testing.T) {
 func TestShutdownIsIdempotent(t *testing.T) {
 	s := NewService(TextAnalyzer{})
 	s.Shutdown() // never started: must not panic or hang
-	s.Start(2, 4)
+	s.Start(2, 4, 5*time.Second)
 	s.Shutdown()
 	s.Shutdown() // second call: must not panic on close
 }
@@ -152,7 +153,7 @@ func TestShutdownIsIdempotent(t *testing.T) {
 // Shutdown must wait for everything that was already queued.
 func TestShutdownDrainsQueue(t *testing.T) {
 	s := NewService(TextAnalyzer{})
-	s.Start(3, 20)
+	s.Start(3, 20, 5*time.Second)
 
 	var ids []int
 	for i := 0; i < 20; i++ {
@@ -173,7 +174,7 @@ func TestShutdownDrainsQueue(t *testing.T) {
 // A panicking Processor must fail only its own task, and the worker must survive.
 func TestProcessorPanicIsContained(t *testing.T) {
 	s := NewService(panicProcessor{})
-	s.Start(1, 4) // ONE worker: if it died, the second task would never finish
+	s.Start(1, 4, 5*time.Second) // ONE worker: if it died, the second task would never finish
 
 	bad := mustCreate(t, s, "boom")
 	good := mustCreate(t, s, "fine words here")
@@ -198,7 +199,7 @@ func TestProcessorPanicIsContained(t *testing.T) {
 // Many goroutines hammering the service at once. Run with -race: any missing lock fails here.
 func TestConcurrentUse(t *testing.T) {
 	s := NewService(TextAnalyzer{})
-	s.Start(4, 100)
+	s.Start(4, 100, 5*time.Second)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {

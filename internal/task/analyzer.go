@@ -1,17 +1,25 @@
 package task
 
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 )
 
 type Processor interface {
-	Process(input string) (*Result, error)
+	Process(ctx context.Context, input string) (*Result, error)
 }
 
 type TextAnalyzer struct{}
 
-func (TextAnalyzer) Process(input string) (*Result, error) {
+func (TextAnalyzer) Process(ctx context.Context, input string) (*Result, error) {
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+	}
+
 	words := strings.Fields(input)
 	runes := utf8.RuneCountInString(input)
 	lines := strings.Count(input, "\n") + 1
