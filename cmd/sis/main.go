@@ -1,29 +1,54 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+
 	"sis/internal/task"
 )
 
 func main() {
-	taskService := task.NewService(task.TextAnalyzer{})
+	svc := task.NewService(task.TextAnalyzer{})
+	svc.Start(3, 10) // 3 workers, queue of 10
 
-	taskService.CreateTask("Hello Go World")
-
-	taskService.ProcessTask(1)
-
-	result, err := taskService.GetTaskByID(1)
-	if err != nil {
-		fmt.Println("Error:", err)
-		return
+	inputs := []string{
+		"Hello Go world",
+		"Go go GO",
+		"line one\nline two",
+		"привет мир",
 	}
 
-	resultData := result.Result
-	fmt.Printf("Task ID: %d\n", result.ID)
-	fmt.Printf("State: %s\n", result.State)
-	fmt.Printf("Words: %d\n", resultData.Words)
-	fmt.Printf("Runes: %d\n", resultData.Runes)
-	fmt.Printf("Lines: %d\n", resultData.Lines)
-	fmt.Printf("Unique Words: %d\n", resultData.UniqueWords)
+	var ids []int
+	for _, in := range inputs {
+		t, err := svc.CreateTask(in)
+		if err != nil {
+			fmt.Println("create:", err)
+			continue
+		}
+		if err := svc.Submit(t.ID); err != nil {
+			if errors.Is(err, task.ErrQueueFull) {
+				fmt.Println("queue full, try later:", err)
+			} else {
+				fmt.Println("submit:", err)
+			}
+			continue
+		}
+		ids = append(ids, t.ID)
+	}
 
+	svc.Shutdown() // waits for every queued task to finish
+
+	for _, id := range ids {
+		t, err := svc.GetTaskByID(id)
+		if err != nil {
+			fmt.Println("get:", err)
+			continue
+		}
+		fmt.Printf("task %d [%s]: words=%d runes=%d lines=%d unique=%d\n",
+			t.ID, t.State, t.Result.Words, t.Result.Runes, t.Result.Lines, t.Result.UniqueWords)
+	}
+
+	if err := svc.Submit(1); err != nil {
+		fmt.Println("after shutdown:", err)
+	}
 }

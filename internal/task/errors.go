@@ -4,10 +4,14 @@ import (
 	"errors"
 )
 
-var (
-	ErrEmptyInput = errors.New("input is empty or whitespace only")
+var ErrNotFound = errors.New("task not found")
 
-	ErrNotFound = errors.New("task not found with that ID")
+var ErrEmptyInput = errors.New("the input is empty")
 
-	ErrInvalidTransition = errors.New("invalid transition for task")
-)
+var ErrInvalidTransition = errors.New("transition is invalid")
+
+var ErrQueueFull = errors.New("queue is Full")
+
+var ErrStopped = errors.New("submit after shutdown")
+
+var ErrNotStarted = errors.New("submit before start")
