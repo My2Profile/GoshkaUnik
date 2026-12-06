@@ -8,30 +8,24 @@ type State int
 
 const (
 	Pending State = iota
+	Queued
 	Processing
 	Completed
+	Failed
 )
 
+var stateNames = [...]string{"Pending", "Queued", "Processing", "Completed", "Failed"}
+
 func (s State) String() string {
-	switch s {
-	case Pending:
-		return "Pending"
-
-	case Processing:
-		return "Processing"
-	case Completed:
-		return "Completed"
-
-	default:
-		return fmt.Sprintf("Unknown State (%d)", s)
+	if int(s) < 0 || int(s) >= len(stateNames) {
+		return fmt.Sprintf("Unknown State (%d)", int(s))
 	}
+
+	return stateNames[s]
 }
 
 type Result struct {
-	Words       int
-	Runes       int
-	Lines       int
-	UniqueWords int
+	Words, Runes, Lines, UniqueWords int
 }
 
 type Task struct {
@@ -39,21 +33,32 @@ type Task struct {
 	Input  string
 	State  State
 	Result *Result
+	Err    string
 }
 
-var allowed = map[State]State{
-	Pending:    Processing,
-	Processing: Completed,
+var allowed = map[State]map[State]bool{
+	Pending:    {Queued: true, Processing: true},
+	Queued:     {Processing: true, Pending: true},
+	Processing: {Completed: true, Failed: true},
 }
 
 func (t *Task) transition(to State) error {
 
-	next, ok := allowed[t.State]
-	if !ok || next != to {
+	if !allowed[t.State][to] {
 		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, t.State, to)
 	}
 
 	t.State = to
 	return nil
 
+}
+
+func (t *Task) clone() *Task {
+	cp := *t
+	if t.Result != nil {
+		r := *t.Result
+		cp.Result = &r
+	}
+
+	return &cp
 }
