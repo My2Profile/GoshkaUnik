@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -37,7 +38,12 @@ func main() {
 		ids = append(ids, t.ID)
 	}
 
-	svc.Shutdown() // waits for every queued task to finish
+	// Wait for queued tasks, but at most 5 seconds.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := svc.Shutdown(ctx); err != nil {
+		fmt.Println("shutdown:", err)
+	}
 
 	for _, id := range ids {
 		t, err := svc.GetTaskByID(id)

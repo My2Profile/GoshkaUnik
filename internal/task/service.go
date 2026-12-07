@@ -188,22 +188,39 @@ func (s *Service) safeProcess(ctx context.Context, input string) (result *Result
 	return s.process.Process(ctx, input)
 }
 
-// Shutdown stops accepting new tasks, lets the workers finish everything
-// already queued, and returns when all workers have exited.
+// Shutdown stops accepting new tasks and waits for the workers to finish
+// everything already queued. If ctx ends first (too slow), it cancels all
+// running tasks, waits for the workers to exit, and returns ctx.Err().
 // It is safe to call more than once.
-func (s *Service) Shutdown() {
+func (s *Service) Shutdown(ctx context.Context) error {
+	// 1. Stop the intake. Same lock as Submit, so nobody sends on a closed queue.
 	s.mu.Lock()
 	if !s.started {
 		s.mu.Unlock()
-		return
+		return nil
 	}
 	if !s.stopped {
 		s.stopped = true
-		close(s.queue) // same lock as Submit, so nobody can send on a closed channel
+		close(s.queue)
 	}
 	s.mu.Unlock()
 
-	// Wait must happen WITHOUT the lock: workers need it inside ProcessTask
-	// to finish their current task, so holding it here would deadlock.
-	s.wg.Wait()
+	// 2. wg.Wait() is not a channel, so a helper goroutine turns
+	//    "all workers exited" into "done is closed". Now select can use it.
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+
+	// 3. Whichever happens first.
+	select {
+	case <-done: // polite path: everything finished in time
+		s.baseCancel() // release the base context (always cancel what you create)
+		return nil
+	case <-ctx.Done(): // too slow: force it
+		s.baseCancel() // every running task's ctx closes, processors return
+		<-done         // wait until workers really exit: no goroutine leak
+		return ctx.Err()
+	}
 }

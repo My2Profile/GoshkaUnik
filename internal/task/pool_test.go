@@ -92,7 +92,7 @@ func TestWorkersOverlap(t *testing.T) {
 	mustState(t, s, id2, Processing)
 
 	close(g.release)
-	s.Shutdown()
+	s.Shutdown(context.Background())
 
 	mustState(t, s, id1, Completed)
 	mustState(t, s, id2, Completed)
@@ -124,7 +124,7 @@ func TestQueueFull(t *testing.T) {
 	mustState(t, s, id3, Pending) // rolled back, not stuck in Queued
 
 	close(g.release)
-	s.Shutdown()
+	s.Shutdown(context.Background())
 	mustState(t, s, id1, Completed)
 	mustState(t, s, id2, Completed)
 	mustState(t, s, id3, Pending)
@@ -139,7 +139,7 @@ func TestSubmitBeforeStartAndAfterShutdown(t *testing.T) {
 	}
 
 	s.Start(2, 4, 5*time.Second)
-	s.Shutdown()
+	s.Shutdown(context.Background())
 
 	if err := s.Submit(id); !errors.Is(err, ErrStopped) {
 		t.Errorf("after Shutdown: got %v, want ErrStopped", err)
@@ -149,10 +149,10 @@ func TestSubmitBeforeStartAndAfterShutdown(t *testing.T) {
 
 func TestShutdownIsIdempotent(t *testing.T) {
 	s := NewService(TextAnalyzer{})
-	s.Shutdown() // never started: must not panic or hang
+	s.Shutdown(context.Background()) // never started: must not panic or hang
 	s.Start(2, 4, 5*time.Second)
-	s.Shutdown()
-	s.Shutdown() // second call: must not panic on close
+	s.Shutdown(context.Background())
+	s.Shutdown(context.Background()) // second call: must not panic on close
 }
 
 // Shutdown must wait for everything that was already queued.
@@ -169,7 +169,7 @@ func TestShutdownDrainsQueue(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	s.Shutdown()
+	s.Shutdown(context.Background())
 
 	for _, id := range ids {
 		mustState(t, s, id, Completed)
@@ -190,7 +190,7 @@ func TestProcessorPanicIsContained(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.Shutdown()
+	s.Shutdown(context.Background())
 
 	mustState(t, s, bad, Failed)
 	mustState(t, s, good, Completed)
@@ -224,7 +224,7 @@ func TestConcurrentUse(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	s.Shutdown()
+	s.Shutdown(context.Background())
 
 	for id := 1; id <= 50; id++ {
 		mustState(t, s, id, Completed)
@@ -241,7 +241,7 @@ func TestTaskTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.Shutdown()
+	s.Shutdown(context.Background())
 
 	mustState(t, s, id, Failed)
 	got, _ := s.GetTaskByID(id)
