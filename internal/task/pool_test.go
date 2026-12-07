@@ -249,3 +249,48 @@ func TestTaskTimeout(t *testing.T) {
 		t.Error("timed out task should record an error message")
 	}
 }
+
+func TestShutdownTimeout(t *testing.T) {
+	g := newGate() // release is never closed: the task can only end by cancellation
+	s := NewService(g)
+	s.Start(1, 1, 5*time.Second) // long task timeout, so it is NOT the task timeout that fires
+
+	id := mustCreate(t, s, "timeout me")
+	if err := s.Submit(id); err != nil {
+		t.Fatal(err)
+	}
+	waitStarted(t, g.started) // the task is running when shutdown begins
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	// Shutdown gives up after 50 ms, cancels running tasks and reports the timeout.
+	if err := s.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Shutdown: got %v, want DeadlineExceeded", err)
+	}
+	mustState(t, s, id, Failed)
+
+	// Workers are gone now, so a second call has nothing to wait for.
+	if err := s.Shutdown(context.Background()); err != nil {
+		t.Errorf("second Shutdown: got %v, want nil", err)
+	}
+}
+
+// A context that is already canceled must stop the task before it runs:
+// the task ends Failed with the cancellation error, never Completed.
+func TestProcessTaskCanceled(t *testing.T) {
+	s := NewService(TextAnalyzer{})
+	id := mustCreate(t, s, "never analyzed")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := s.ProcessTask(ctx, id); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ProcessTask: got %v, want context.Canceled", err)
+	}
+	mustState(t, s, id, Failed)
+	got, _ := s.GetTaskByID(id)
+	if got.Result != nil {
+		t.Error("canceled task must not have a result")
+	}
+}

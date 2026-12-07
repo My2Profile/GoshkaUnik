@@ -3,59 +3,72 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"sis/internal/httpapi"
 	"sis/internal/task"
 )
 
+const (
+	addr            = ":8080"
+	workers         = 4
+	queueSize       = 100
+	taskTimeout     = 10 * time.Second // per task: a stuck task fails instead of blocking a worker
+	shutdownTimeout = 15 * time.Second // whole shutdown: never wait forever
+)
+
 func main() {
+	// 1. Start the worker pool.
 	svc := task.NewService(task.TextAnalyzer{})
-	svc.Start(3, 10, 5*time.Second) // 3 workers, queue of 10
+	svc.Start(workers, queueSize, taskTimeout)
 
-	inputs := []string{
-		"Hello Go world",
-		"Go go GO",
-		"line one\nline two",
-		"привет мир",
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           httpapi.NewHandler(svc),
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	var ids []int
-	for _, in := range inputs {
-		t, err := svc.CreateTask(in)
-		if err != nil {
-			fmt.Println("create:", err)
-			continue
+	// 2. ctx is canceled when the user presses Ctrl+C (SIGINT) or on SIGTERM.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// 3. Run the server in its own goroutine; main waits for a signal or an error.
+	serverErr := make(chan error, 1) // buffer 1: the goroutine can always finish
+	go func() {
+		log.Printf("listening on %s", addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
 		}
-		if err := svc.Submit(t.ID); err != nil {
-			if errors.Is(err, task.ErrQueueFull) {
-				fmt.Println("queue full, try later:", err)
-			} else {
-				fmt.Println("submit:", err)
-			}
-			continue
-		}
-		ids = append(ids, t.ID)
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Println("shutdown signal received")
+	case err := <-serverErr:
+		log.Printf("server error: %v", err)
 	}
 
-	// Wait for queued tasks, but at most 5 seconds.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 4. Graceful shutdown with ONE deadline for both steps.
+	// A fresh context from Background: ctx above is already canceled.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := svc.Shutdown(ctx); err != nil {
-		fmt.Println("shutdown:", err)
+
+	// 4a. HTTP first: stop accepting connections, finish in-flight requests.
+	//     After this no handler can call Submit anymore.
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("http shutdown: %v", err)
 	}
 
-	for _, id := range ids {
-		t, err := svc.GetTaskByID(id)
-		if err != nil {
-			fmt.Println("get:", err)
-			continue
-		}
-		fmt.Printf("task %d [%s]: words=%d runes=%d lines=%d unique=%d\n",
-			t.ID, t.State, t.Result.Words, t.Result.Runes, t.Result.Lines, t.Result.UniqueWords)
+	// 4b. Then the pool: close the queue, let workers finish accepted tasks.
+	//     If the deadline passes, running tasks are canceled (they end Failed).
+	if err := svc.Shutdown(shutdownCtx); err != nil {
+		log.Printf("worker pool shutdown: %v (unfinished tasks were canceled)", err)
+		os.Exit(1)
 	}
-
-	if err := svc.Submit(1); err != nil {
-		fmt.Println("after shutdown:", err)
-	}
+	log.Println("shutdown complete")
 }
