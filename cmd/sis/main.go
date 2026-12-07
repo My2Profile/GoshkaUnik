@@ -3,13 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"sis/internal/task"
 )
 
 func main() {
 	svc := task.NewService(task.TextAnalyzer{})
-	svc.Start(3, 10) // 3 workers, queue of 10
+	svc.Start(3, 10, 5*time.Second) // 3 workers, queue of 10
 
 	inputs := []string{
 		"Hello Go world",

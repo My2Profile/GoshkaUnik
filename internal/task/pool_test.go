@@ -22,8 +22,13 @@ func newGate() gateProcessor {
 
 func (g gateProcessor) Process(ctx context.Context, input string) (*Result, error) {
 	g.started <- struct{}{}
-	<-g.release
-	return &Result{Words: 1}, nil
+	select {
+	case <-g.release:
+		return &Result{Words: 1}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
 }
 
 // panicProcessor panics on the input "boom" and analyzes anything else normally.
@@ -223,5 +228,24 @@ func TestConcurrentUse(t *testing.T) {
 
 	for id := 1; id <= 50; id++ {
 		mustState(t, s, id, Completed)
+	}
+}
+
+func TestTaskTimeout(t *testing.T) {
+	g := newGate()
+	s := NewService(g)
+	s.Start(1, 1, 50*time.Millisecond)
+
+	id := mustCreate(t, s, "hello")
+	if err := s.Submit(id); err != nil {
+		t.Fatal(err)
+	}
+
+	s.Shutdown()
+
+	mustState(t, s, id, Failed)
+	got, _ := s.GetTaskByID(id)
+	if got.Err == "" {
+		t.Error("timed out task should record an error message")
 	}
 }

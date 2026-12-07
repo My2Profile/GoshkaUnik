@@ -175,7 +175,7 @@ func (s *Service) Submit(id int) error {
 
 }
 
-// safeProcess runs the Processor and turns a panic into an ordinary error,
+// safe	 runs the Processor and turns a panic into an ordinary error,
 // so one bad task can never kill a worker goroutine.
 func (s *Service) safeProcess(ctx context.Context, input string) (result *Result, err error) {
 	defer func() {
